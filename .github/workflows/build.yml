@@ -1,48 +1,99 @@
 
-name: Build RedShift Launcher
+name: RedShift Launcher Build
+
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
+
 permissions:
   contents: read
+
 jobs:
   build:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
-      - name: Get launcher engine (Amethyst, LGPL-3.0)
-        run: |
-          git init engine && cd engine
-          git remote add origin https://github.com/AngelAuraMC/Amethyst-Android.git
-          git fetch --depth 1 origin b0c24f8b7646aeda6dba23bdbb1c71d778ef904f
-          git checkout FETCH_HEAD
-          git submodule update --init --recursive --depth 1
-      - name: Apply RedShift design
-        run: unzip -oj RedShift-GitHub-Repository.zip RedShift-GitHub-Repository/rebrand.py && python3 rebrand.py engine
-      - uses: actions/setup-java@v4
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
-      - name: Get Java runtime
-        uses: dawidd6/action-download-artifact@v9
+          cache: gradle
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
         with:
-          workflow: build.yml
-          path: engine/app_pojavlauncher/src/main/assets/components/jre
-          workflow_conclusion: completed
-          repo: AngelAuraMC/angelauramc-openjdk-build
-          branch: buildjre8
-          name: jre8-pojav
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          validate-wrappers: false
-          gradle-version: "9.6.1"
-      - name: Build APK
-        working-directory: engine
+          python-version: '3.11'
+
+      - name: Check Repository
         run: |
-          ./scripts/languagelist_updater.sh
-          gradle :app_pojavlauncher:assembleDebug
-      - uses: actions/upload-artifact@v4
+          echo "Checking RedShift project..."
+          ls -lah
+          find . -maxdepth 3 -type f
+
+      - name: Find and Extract ZIP
+        run: |
+          set -e
+
+          ZIP_FILE=$(find . -maxdepth 3 -type f \
+            -iname "*.zip" | head -n 1)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: Launcher ZIP not found!"
+            exit 1
+          fi
+
+          echo "Found: $ZIP_FILE"
+
+          mkdir -p source
+          unzip -o "$ZIP_FILE" -d source
+
+      - name: Locate Amethyst Source
+        run: |
+          set -e
+
+          ROOT=$(find source -type f \
+            \( -name settings.gradle \
+            -o -name settings.gradle.kts \) \
+            -print -quit)
+
+          if [ -z "$ROOT" ]; then
+            echo "ERROR: Amethyst source not found!"
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$ROOT")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          echo "Amethyst found: $PROJECT_DIR"
+
+      - name: Run RedShift Rebrand
+        run: |
+          SCRIPT=$(find . -type f \
+            -name rebrand.py | head -n 1)
+
+          if [ -n "$SCRIPT" ]; then
+            python3 "$SCRIPT" engine
+          else
+            echo "Rebrand script not found!"
+            exit 1
+          fi
+
+      - name: Build APK
+        run: |
+          cd "$PROJECT_DIR"
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
-          name: RedShiftLauncher-apk
-          path: engine/app_pojavlauncher/build/outputs/apk/debug/*.apk
+          name: RedShift-Launcher-APK
+          path: |
+            ${{ env.PROJECT_DIR }}/**/build/outputs/apk/**/*.apk
+          if-no-files-found: error
