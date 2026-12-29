@@ -1,47 +1,76 @@
-name: Build RedShift Launcher
+name: Build My Launcher
+
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-permissions:
-  contents: read
+
 jobs:
   build:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - name: Get launcher engine (Amethyst, LGPL-3.0)
-        run: |
-          git init engine && cd engine
-          git remote add origin https://github.com/AngelAuraMC/Amethyst-Android.git
-          git fetch --depth 1 origin b0c24f8b7646aeda6dba23bdbb1c71d778ef904f
-          git checkout FETCH_HEAD
-          git submodule update --init --recursive --depth 1
-      - name: Apply RedShift design
-        run: unzip -oj RedShift-GitHub-Repository.zip RedShift-GitHub-Repository/rebrand.py && python3 rebrand.py engine
-      - uses: actions/setup-java@v4
+      - name: Get my photo
+        uses: actions/checkout@v4
+        with:
+          path: mine
+
+      - name: Get MojoLauncher code
+        uses: actions/checkout@v4
+        with:
+          repository: MojoLauncher/MojoLauncher
+          path: mojo
+          submodules: recursive
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
-      - name: Get Java runtime
-        uses: dawidd6/action-download-artifact@v9
-        with:
-          workflow: build.yml
-          path: engine/app_pojavlauncher/src/main/assets/components/jre
-          workflow_conclusion: completed
-          repo: AngelAuraMC/angelauramc-openjdk-build
-          branch: buildjre8
-          name: jre8-pojav
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          validate-wrappers: false
-          gradle-version: "9.6.1"
-      - name: Build APK
-        working-directory: engine
+
+      - name: Add my photo to the launcher
         run: |
-          ./scripts/languagelist_updater.sh
-          gradle :app_pojavlauncher:assembleDebug
-      - uses: actions/upload-artifact@v4
+          mkdir -p mojo/app_mojo/src/main/res/drawable-nodpi
+          cp mine/my_bg.jpg mojo/app_mojo/src/main/res/drawable-nodpi/my_bg.jpg
+          cp mine/my_logo.png mojo/app_mojo/src/main/res/drawable-nodpi/my_logo.png
+
+          python3 - <<'PY'
+          import pathlib, re, sys
+
+          files = list(pathlib.Path("mojo/app_mojo/src/main/java").rglob("LauncherActivity.java"))
+          if not files:
+              sys.exit("LauncherActivity.java not found")
+
+          code = """
+                  android.widget.ImageView myBg = new android.widget.ImageView(this);
+                  myBg.setImageResource(getResources().getIdentifier("my_bg", "drawable", getPackageName()));
+                  myBg.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+                  myBg.setAlpha(0.18f);
+                  addContentView(myBg, new android.view.ViewGroup.LayoutParams(-1, -1));
+          """
+
+          path = files[0]
+          text = path.read_text()
+          new, count = re.subn(r"setContentView\([^;]*\);", lambda m: m.group(0) + code, text, count=1)
+          if count == 0:
+              sys.exit("setContentView not found in " + str(path))
+          path.write_text(new)
+          print("Photo added in", path)
+
+          manifest = pathlib.Path("mojo/app_mojo/src/main/AndroidManifest.xml")
+          text = manifest.read_text()
+          new, count = re.subn(r'android:(icon|roundIcon)="[^"]*"', r'android:\1="@drawable/my_logo"', text)
+          if count == 0:
+              sys.exit("App icon setting not found in AndroidManifest.xml")
+          manifest.write_text(new)
+          print("Logo added")
+          PY
+
+      - name: Build APK
+        working-directory: mojo
+        run: |
+          chmod +x gradlew
+          ./gradlew :app_mojo:assembleDebug --stacktrace
+
+      - name: Save APK
+        uses: actions/upload-artifact@v4
         with:
-          name: RedShiftLauncher-apk
-          path: engine/app_pojavlauncher/build/outputs/apk/debug/*.apk
+          name: my-launcher-apk
+          path: mojo/app_mojo/build/outputs/apk/**/*.apk
