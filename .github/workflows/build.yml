@@ -1,28 +1,67 @@
 name: Build RedShift Launcher
+
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
+      - master
+      - redshift-offline-login
+
 permissions:
   contents: read
+
+concurrency:
+  group: redshift-apk-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
+    name: Build Android APK
     runs-on: ubuntu-22.04
+    timeout-minutes: 90
+
     steps:
-      - uses: actions/checkout@v4
-      - name: Get launcher engine (Amethyst, LGPL-3.0)
+      - name: Checkout RedShift repository
+        uses: actions/checkout@v4
+
+      - name: Locate RedShift branding script
+        id: source
+        shell: bash
         run: |
-          git init engine && cd engine
-          git remote add origin https://github.com/AngelAuraMC/Amethyst-Android.git
-          git fetch --depth 1 origin b0c24f8b7646aeda6dba23bdbb1c71d778ef904f
-          git checkout FETCH_HEAD
-          git submodule update --init --recursive --depth 1
+          set -euo pipefail
+          SCRIPT="$(find . -type f -name rebrand.py -not -path './engine/*' -print -quit)"
+          if [ -z "$SCRIPT" ]; then
+            echo "ERROR: rebrand.py was not found in the checked-out repository."
+            echo "Put rebrand.py in the repository root (next to .github), then commit it."
+            echo "Repository files:"
+            find . -maxdepth 3 -type f | sort | head -200
+            exit 1
+          fi
+          echo "script=$GITHUB_WORKSPACE/${SCRIPT#./}" >> "$GITHUB_OUTPUT"
+          echo "Found branding script: $SCRIPT"
+
+      - name: Get launcher engine (Amethyst)
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none https://github.com/AngelAuraMC/Amethyst-Android.git engine
+          git -C engine checkout b0c24f8b7646aeda6dba23bdbb1c71d778ef904f
+          git -C engine submodule update --init --recursive --depth 1
+
       - name: Apply RedShift design
-        run: unzip -oj RedShift-GitHub-Repository.zip RedShift-GitHub-Repository/rebrand.py && python3 rebrand.py engine
-      - uses: actions/setup-java@v4
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 "${{ steps.source.outputs.script }}" "$GITHUB_WORKSPACE/engine"
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
+          cache: gradle
+
       - name: Get Java runtime
         uses: dawidd6/action-download-artifact@v9
         with:
@@ -32,16 +71,23 @@ jobs:
           repo: AngelAuraMC/angelauramc-openjdk-build
           branch: buildjre8
           name: jre8-pojav
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          validate-wrappers: false
-          gradle-version: "9.6.1"
+
       - name: Build APK
+        shell: bash
         working-directory: engine
         run: |
-          ./scripts/languagelist_updater.sh
-          gradle :app_pojavlauncher:assembleDebug
-      - uses: actions/upload-artifact@v4
+          set -euo pipefail
+          chmod +x ./gradlew
+          if [ -f scripts/languagelist_updater.sh ]; then
+            chmod +x scripts/languagelist_updater.sh
+            bash scripts/languagelist_updater.sh
+          fi
+          ./gradlew --no-daemon :app_pojavlauncher:assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
-          name: RedShiftLauncher-apk
+          name: RedShiftLauncher-debug-apk
           path: engine/app_pojavlauncher/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
