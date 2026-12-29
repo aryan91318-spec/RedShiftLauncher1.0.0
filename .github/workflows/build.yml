@@ -1,3 +1,4 @@
+
 name: Build RedShift Launcher
 
 on:
@@ -14,66 +15,47 @@ jobs:
     runs-on: ubuntu-22.04
 
     steps:
-      # 1. Checkout
-      - name: Checkout repository
+      - name: Checkout Amethyst Source
         uses: actions/checkout@v4
 
-      # 2. Download launcher source
-      - name: Download OnyxLauncher source
+      - name: Check Source Files
         shell: bash
         run: |
-          git clone https://github.com/studio-basecode/OnyxLauncher.git engine
-          cd engine
-          git checkout 6f64cba48248a54da50f928a0e811de9d16a6bce
-          git submodule update --init --recursive
+          echo "Checking Amethyst project..."
 
-      # 3. Java 21
+          if [ ! -f settings.gradle ] && [ ! -f settings.gradle.kts ]; then
+            echo "::error::Amethyst source must be in repository root"
+            exit 1
+          fi
+
+          if [ ! -d app_pojavlauncher ]; then
+            echo "::error::app_pojavlauncher module not found"
+            exit 1
+          fi
+
       - name: Setup Java 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
 
-      # 4. Android SDK
-      - name: Check Android SDK
-        shell: bash
-        run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          test -d "$ANDROID_HOME"
-
-          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
-            -name sdkmanager -type f | head -n 1)
-
-          if [ -z "$SDKMANAGER" ]; then
-            echo "::error::SDK Manager not found"
-            exit 1
-          fi
-
-          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
-
-      # 5. Gradle
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
 
-      # 6. Install NDK
-      - name: Install Android NDK
-        shell: bash
+      - name: Setup Android SDK
         run: |
-          yes | "$SDKMANAGER" --licenses || true
-          "$SDKMANAGER" "ndk;25.2.9519653"
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          test -d "$ANDROID_HOME"
 
-      # 7. Generate Keystore
       - name: Generate Debug Keystore
-        working-directory: engine
         shell: bash
         run: |
-          mkdir -p app_onyxlauncher
+          mkdir -p app_pojavlauncher
 
           keytool -genkeypair \
-            -v \
-            -keystore app_onyxlauncher/debug.keystore \
+            -keystore app_pojavlauncher/debug.keystore \
             -storepass android \
             -keypass android \
             -alias androiddebugkey \
@@ -82,71 +64,35 @@ jobs:
             -validity 10000 \
             -dname "CN=RedShift Launcher, OU=Android, O=RedShift, C=IN"
 
-          test -f app_onyxlauncher/debug.keystore
-
-      # 8. Native libraries
-      - name: Prepare native libraries
-        working-directory: engine
-        shell: bash
-        run: |
-          set -e
-
-          LIBS="$ANDROID_HOME/ndk/25.2.9519653/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib"
-
-          for pair in \
-            arm64-v8a:aarch64-linux-android \
-            armeabi-v7a:arm-linux-androideabi \
-            x86:i686-linux-android \
-            x86_64:x86_64-linux-android
-          do
-            dir="app_onyxlauncher/src/main/jniLibs/${pair%:*}"
-            mkdir -p "$dir"
-            cp "$LIBS/${pair#*:}/libc++_shared.so" "$dir/"
-          done
-
-      - name: Apply RedShift changes
-        run: python3 onyx_rebrand.py engine
-
-      # 9. Build APK
       - name: Build RedShift APK
-        working-directory: engine
         shell: bash
         run: |
           set -o pipefail
 
-          gradle :app_onyxlauncher:assembleDebug \
+          gradle :app_pojavlauncher:assembleDebug \
             --stacktrace \
-            --info \
-            2>&1 | tee build.log
+            --info 2>&1 | tee build.log
 
-      # 10. Verify APK
       - name: Verify APK
         if: success()
-        shell: bash
         run: |
-          APK_DIR="engine/app_onyxlauncher/build/outputs/apk/debug"
+          find app_pojavlauncher/build/outputs/apk/debug \
+            -name "*.apk" -type f -ls
 
-          if ! compgen -G "$APK_DIR/*.apk" > /dev/null; then
-            echo "::error::APK was not generated"
-            exit 1
-          fi
-
-          ls -lh "$APK_DIR"/*.apk
-
-      # 11. Upload APK
       - name: Upload RedShift APK
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: RedShift-APK
-          path: engine/app_onyxlauncher/build/outputs/apk/debug/*.apk
+          name: RedShift-Launcher-Offline-Login
+          path: app_pojavlauncher/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
-      # 12. Upload error log
       - name: Upload Build Error Log
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: RedShift-Build-Error-Log
-          path: engine/build.log
+          path: build.log
           if-no-files-found: warn
+
+
