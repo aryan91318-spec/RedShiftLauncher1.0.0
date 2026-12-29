@@ -18,7 +18,7 @@ jobs:
           git checkout FETCH_HEAD
           git submodule update --init --recursive --depth 1
       - name: Apply RedShift design
-        run: unzip -o RedShiftLauncher.zip rebrand.py && python3 rebrand.py engine
+        run: unzip -oj RedShift-GitHub-Repository.zip RedShift-GitHub-Repository/rebrand.py && python3 rebrand.py engine
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
